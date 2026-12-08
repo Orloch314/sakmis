@@ -1,15 +1,12 @@
 # Sustituir REEMPLAZAR antes del lanzamiento; requiere un proveedor OAuth GitHub configurado.
 backend:
   name: github
-  repo: REEMPLAZAR_ORGANIZACION/REEMPLAZAR_REPOSITORIO
+  repo: Orloch314/sakmis
   branch: main
-  base_url: https://REEMPLAZAR-AUTH.EXAMPLE.COM
 publish_mode: simple
 locale: es
 media_folder: public/images/uploads
 public_folder: /images/uploads
-media_library:
-  name: upload
 collections:
   - name: configuracion
     label: Configuración del sitio
