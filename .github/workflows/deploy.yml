@@ -1,0 +1,247 @@
+
+name: Deploy Sakmis
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sakmis-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build and Deploy Sakmis
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      # 1. Descargar el codigo
+      - name: Descargar codigo
+        uses: actions/checkout@v7
+
+      # 2. Preparar Node.js
+      - name: Preparar Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+
+      # 3. Instalar dependencias
+      - name: Instalar dependencias
+        run: npm ci
+
+      # 4. Verificar seguridad
+      - name: Verificar vulnerabilidades
+        run: npm audit --audit-level=high
+
+      # 5. Compilar el sitio
+      - name: Compilar Astro
+        run: |
+          set -euo pipefail
+
+          npm run build
+
+          test -f dist/index.html
+          test -f dist/sitemap.xml
+          test -f dist/robots.txt
+          test -f dist/admin/index.html
+          test -f dist/admin/config.yml
+
+          echo "Compilacion completada"
+
+      # 6. Configurar SSH
+      - name: Configurar SSH
+        env:
+          SSH_KEY: ${{ secrets.SAKMIS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.SAKMIS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+          chmod 600 ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/known_hosts
+
+          ssh-keygen -y -f ~/.ssh/id_ed25519 > /dev/null
+
+          echo "SSH configurado"
+
+      # 7. Transferir y activar la nueva version
+      - name: Publicar Sakmis
+        env:
+          HOST: ${{ secrets.SAKMIS_HOST }}
+          DEPLOY_USER: ${{ secrets.SAKMIS_USER }}
+          RELEASE: ${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          SSH_OPTS=(
+            -i "$HOME/.ssh/id_ed25519"
+            -o BatchMode=yes
+            -o StrictHostKeyChecking=yes
+            -o IdentitiesOnly=yes
+            -o ConnectTimeout=15
+          )
+
+          REMOTE="${DEPLOY_USER}@${HOST}"
+          BASE="/opt/sakmis"
+          TARGET="${BASE}/releases/${RELEASE}"
+
+          echo "Verificando conexion SSH..."
+
+          ssh "${SSH_OPTS[@]}" "$REMOTE" \
+            "test -d /opt/sakmis/releases && test -w /opt/sakmis/releases"
+
+          echo "Creando directorio de release..."
+
+          ssh "${SSH_OPTS[@]}" "$REMOTE" \
+            "mkdir -p '${TARGET}'"
+
+          echo "Transfiriendo archivos..."
+
+          rsync -az --delete \
+            -e "ssh -i $HOME/.ssh/id_ed25519 -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes" \
+            dist/ "${REMOTE}:${TARGET}/"
+
+          echo "Verificando archivos transferidos..."
+
+          ssh "${SSH_OPTS[@]}" "$REMOTE" \
+            "test -s '${TARGET}/index.html' &&
+             test -f '${TARGET}/sitemap.xml' &&
+             test -f '${TARGET}/robots.txt' &&
+             test -f '${TARGET}/admin/index.html' &&
+             test -f '${TARGET}/admin/config.yml'"
+
+          echo "Guardando referencia de version anterior..."
+
+          PREVIOUS=$(ssh "${SSH_OPTS[@]}" "$REMOTE" \
+            "readlink /opt/sakmis/current || true")
+
+          echo "Activando nueva release..."
+
+          ssh "${SSH_OPTS[@]}" "$REMOTE" \
+            bash -s -- "$RELEASE" <<'REMOTE_SCRIPT'
+          set -euo pipefail
+
+          RELEASE="$1"
+
+          cd /opt/sakmis
+
+          if [ -e current ] && [ ! -L current ]; then
+            echo "ERROR: current no es un enlace simbolico"
+            exit 1
+          fi
+
+          test -f "releases/$RELEASE/index.html"
+
+          ln -s "releases/$RELEASE" ".next-$RELEASE"
+
+          mv -Tf ".next-$RELEASE" current
+
+          echo "Release activada: $RELEASE"
+          REMOTE_SCRIPT
+
+          echo "Verificando sitio publico..."
+
+          SUCCESS=false
+
+          for ATTEMPT in 1 2 3 4 5; do
+
+            if curl -fsSL \
+              --connect-timeout 10 \
+              --max-time 30 \
+              --output "$RUNNER_TEMP/sakmis-home.html" \
+              https://sakmis.com/ &&
+              grep -qi 'SAKMIS' "$RUNNER_TEMP/sakmis-home.html" &&
+              curl -fsS \
+                --max-time 20 \
+                --output /dev/null \
+                https://sakmis.com/sitemap.xml &&
+              curl -fsS \
+                --max-time 20 \
+                --output /dev/null \
+                https://sakmis.com/robots.txt; then
+
+              SUCCESS=true
+              break
+            fi
+
+            echo "Intento $ATTEMPT fallido"
+            sleep 3
+          done
+
+          if [ "$SUCCESS" = true ]; then
+
+            echo "DEPLOYMENT EXITOSO"
+            echo "Release: $RELEASE"
+            echo "URL: https://sakmis.com"
+
+          else
+
+            echo "ERROR: verificacion fallida"
+            echo "Iniciando rollback..."
+
+            ssh "${SSH_OPTS[@]}" "$REMOTE" \
+              bash -s -- "$RELEASE" "$PREVIOUS" <<'ROLLBACK_SCRIPT'
+          set -euo pipefail
+
+          RELEASE="$1"
+          PREVIOUS="$2"
+
+          cd /opt/sakmis
+
+          CURRENT=$(readlink current || true)
+
+          if [ "$CURRENT" != "releases/$RELEASE" ]; then
+            echo "La release activa cambio. Rollback cancelado."
+            exit 1
+          fi
+
+          if [ -n "$PREVIOUS" ]; then
+
+            case "$PREVIOUS" in
+              releases/*) ;;
+              *)
+                echo "Referencia anterior no valida"
+                exit 1
+                ;;
+            esac
+
+            test -f "$PREVIOUS/index.html"
+
+            ln -s "$PREVIOUS" ".rollback-$RELEASE"
+
+            mv -Tf ".rollback-$RELEASE" current
+
+            echo "Rollback completado"
+
+          else
+
+            echo "No existe una version anterior"
+
+            rm current
+
+            echo "Primera release desactivada"
+
+          fi
+          ROLLBACK_SCRIPT
+
+            echo "Deployment fallido"
+            exit 1
+          fi
+
+      # 8. Confirmacion
+      - name: Confirmar despliegue
+        if: success()
+        run: |
+          echo "SAKMIS publicado correctamente"
+          echo "Sitio: https://sakmis.com"
+          echo "Version: ${{ github.sha }}"
