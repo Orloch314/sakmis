@@ -1,0 +1,59 @@
+# Sustituir REEMPLAZAR antes del lanzamiento; requiere un proveedor OAuth GitHub configurado.
+backend:
+  name: github
+  repo: REEMPLAZAR_ORGANIZACION/REEMPLAZAR_REPOSITORIO
+  branch: main
+  base_url: https://REEMPLAZAR-AUTH.EXAMPLE.COM
+publish_mode: simple
+locale: es
+media_folder: public/images/uploads
+public_folder: /images/uploads
+media_library:
+  name: upload
+collections:
+  - name: configuracion
+    label: Configuración del sitio
+    files:
+      - label: Página de inicio y datos generales
+        name: sitio
+        file: content/site.json
+        format: json
+        fields:
+          - {label: Línea superior, name: heroEyebrow, widget: string}
+          - {label: Lema principal, name: heroTitle, widget: string}
+          - {label: Presentación, name: heroText, widget: text}
+          - {label: Imagen principal, name: heroImage, widget: image}
+          - {label: Título de colecciones, name: collectionsTitle, widget: string}
+          - {label: Subtítulo de colecciones, name: collectionsSubtitle, widget: string}
+          - {label: Título de esencia, name: essenceTitle, widget: string}
+          - {label: Texto de esencia, name: essenceText, widget: text}
+          - {label: Instagram URL, name: instagramUrl, widget: string, required: false}
+          - {label: TikTok URL, name: tiktokUrl, widget: string, required: false}
+          - {label: WhatsApp (con prefijo país), name: whatsappNumber, widget: string, required: false}
+          - {label: Email, name: email, widget: string, required: false}
+          - {label: Ciudad / ubicación, name: city, widget: string, required: false}
+          - {label: Título SEO de inicio, name: seoTitle, widget: string, hint: 'Recomendado: máximo aproximado 60 caracteres'}
+          - {label: Descripción SEO de inicio, name: seoDescription, widget: text, hint: 'Redactar una descripción propia y verificable'}
+          - {label: Imagen de vista previa en redes, name: seoImage, widget: image}
+          - {label: Dominio público (confirmar en el despliegue), name: siteUrl, widget: string}
+  - name: designs
+    label: Diseños y colecciones
+    label_singular: Diseño
+    folder: content/designs
+    create: true
+    extension: json
+    format: json
+    identifier_field: title
+    slug: '{{slug}}'
+    fields:
+      - {label: Nombre, name: title, widget: string}
+      - {label: Identificador URL, name: slug, widget: string, hint: 'No modificar después de publicar'}
+      - label: Categoría
+        name: category
+        widget: select
+        options: [Casual elegante, Eventos, Oficina, Especiales]
+      - {label: Descripción, name: description, widget: text}
+      - {label: Fotografía, name: image, widget: image}
+      - {label: Galería, name: gallery, widget: list, required: false, field: {label: Fotografía, name: image, widget: image}}
+      - {label: Destacado, name: featured, widget: boolean, default: true}
+      - {label: Estado, name: status, widget: select, options: [concepto, real], default: concepto}

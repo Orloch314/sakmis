@@ -1,0 +1,4 @@
+---
+const {item}=Astro.props;
+---
+<a class="design-card" href={`/colecciones/${item.slug}/`}><img src={item.image} loading="lazy" alt={`Imagen conceptual de ${item.title}`}/><div class="card-body"><h3>{item.title}</h3><p>{item.description}</p><span class="concept">Imagen conceptual</span></div></a>
